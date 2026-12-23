@@ -41,11 +41,51 @@ function module.replace(type)
 	vim.api.nvim_win_set_cursor(0, { srow, type == "line" and 0 or scol })
 end
 
+--[[
+-- `cpp`: copy [count] lines to the clipboard without their common indentation
+-- and without the final line break. Trailing whitespace is kept.
+--]]
+function module.copy_lines()
+	local row = vim.api.nvim_win_get_cursor(0)[1]
+	local last = math.min(row + vim.v.count1 - 1, vim.api.nvim_buf_line_count(0))
+	local lines = vim.api.nvim_buf_get_lines(0, row - 1, last, false)
+
+	-- Longest whitespace prefix shared by all non-blank lines
+	local indent
+	for _, line in ipairs(lines) do
+		if line:find("%S") then
+			local ws = line:match("^%s*")
+			if not indent then
+				indent = ws
+			else
+				local n = 0
+				while n < #indent and n < #ws and indent:byte(n + 1) == ws:byte(n + 1) do
+					n = n + 1
+				end
+				indent = indent:sub(1, n)
+			end
+		end
+	end
+	indent = indent or ""
+
+	for i, line in ipairs(lines) do
+		-- Blank lines may have less whitespace than the indent: remove what they share with it
+		local n = 0
+		while n < #indent and indent:byte(n + 1) == line:byte(n + 1) do
+			n = n + 1
+		end
+		lines[i] = line:sub(n + 1)
+	end
+
+	-- Charwise ("v"), so the lines are stored without a line break after the last one
+	vim.fn.setreg(REG, lines, "v")
+end
+
 function module.setup()
 	-- cp{motion}: copy to clipboard. `y` is already an operator, so counts, motions,
 	-- and char/line/block types all work as they do for `y`.
 	map({ "n", "x" }, "cp", '"' .. REG .. "y", { desc = "Copy to clipboard" })
-	map("n", "cpp", '"' .. REG .. "yy", { desc = "Copy line to clipboard" })
+	map("n", "cpp", module.copy_lines, { desc = "Copy line to clipboard without indentation" })
 
 	-- cv{motion}: replace the motion's text with the clipboard (dot-repeatable)
 	map({ "n", "x" }, "cv", function()
