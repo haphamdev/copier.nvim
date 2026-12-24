@@ -42,13 +42,22 @@ function module.replace(type)
 end
 
 --[[
--- `cpp`: copy [count] lines to the clipboard without their common indentation
--- and without the final line break. Trailing whitespace is kept.
+-- Operator function for `cp`: copy the text covered by the motion to the clipboard.
+-- Whole lines are copied without the indentation they share and without the final
+-- line break (trailing whitespace is kept). Characterwise and blockwise text is
+-- copied as is, like `y` does.
 --]]
-function module.copy_lines()
-	local row = vim.api.nvim_win_get_cursor(0)[1]
-	local last = math.min(row + vim.v.count1 - 1, vim.api.nvim_buf_line_count(0))
-	local lines = vim.api.nvim_buf_get_lines(0, row - 1, last, false)
+function module.copy(type)
+	local start, finish = vim.fn.getpos("'["), vim.fn.getpos("']")
+
+	if type ~= "line" then
+		-- "\22" is CTRL-V, the blockwise type
+		local regtype = type == "char" and "v" or "\22"
+		vim.fn.setreg(REG, vim.fn.getregion(start, finish, { type = regtype, exclusive = false }), regtype)
+		return
+	end
+
+	local lines = vim.api.nvim_buf_get_lines(0, start[2] - 1, finish[2], false)
 
 	-- Longest whitespace prefix shared by all non-blank lines
 	local indent
@@ -79,13 +88,29 @@ function module.copy_lines()
 
 	-- Charwise ("v"), so the lines are stored without a line break after the last one
 	vim.fn.setreg(REG, lines, "v")
+
+	-- `cpp` keeps the cursor where it was, like `yy` (the `_` motion moved it to the first non-blank)
+	if module.cpp_cursor then
+		vim.api.nvim_win_set_cursor(0, module.cpp_cursor)
+		module.cpp_cursor = nil
+	end
 end
 
 function module.setup()
-	-- cp{motion}: copy to clipboard. `y` is already an operator, so counts, motions,
-	-- and char/line/block types all work as they do for `y`.
-	map({ "n", "x" }, "cp", '"' .. REG .. "y", { desc = "Copy to clipboard" })
-	map("n", "cpp", module.copy_lines, { desc = "Copy line to clipboard without indentation" })
+	-- cp{motion}: copy to clipboard. Whole lines lose their shared indentation and final line break.
+	local function copy_operator()
+		vim.o.operatorfunc = "v:lua.require'copier'.copy"
+		return "g@"
+	end
+	map({ "n", "x" }, "cp", function()
+		module.cpp_cursor = nil
+		return copy_operator()
+	end, { expr = true, desc = "Copy to clipboard" })
+	-- cpp = cp over [count] lines, as yy is y_
+	map("n", "cpp", function()
+		module.cpp_cursor = vim.api.nvim_win_get_cursor(0)
+		return copy_operator() .. "_"
+	end, { expr = true, desc = "Copy line to clipboard without indentation" })
 
 	-- cv{motion}: replace the motion's text with the clipboard (dot-repeatable)
 	map({ "n", "x" }, "cv", function()
